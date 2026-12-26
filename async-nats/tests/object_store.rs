@@ -591,10 +591,13 @@ mod object_store {
             .await
             .unwrap();
 
+        let mut headers = HeaderMap::new();
+        headers.insert("key", "value");
         let given_metadata = UpdateMetadata {
             name: "new_object".to_owned(),
             description: Some("description".to_string()),
-            ..Default::default()
+            metadata: HashMap::from([("key".to_string(), "value".to_string())]),
+            headers: Some(headers),
         };
 
         bucket
@@ -626,6 +629,8 @@ mod object_store {
 
         assert_eq!(info.name, given_metadata.name);
         assert_eq!(info.description, given_metadata.description);
+        assert_eq!(info.metadata, given_metadata.metadata);
+        assert_eq!(info.headers, given_metadata.headers);
     }
 
     #[tokio::test]
