@@ -629,6 +629,51 @@ mod object_store {
     }
 
     #[tokio::test]
+    async fn put_fills_chunks() {
+        struct SmallReads<'a>(&'a [u8]);
+
+        impl tokio::io::AsyncRead for SmallReads<'_> {
+            fn poll_read(
+                mut self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<io::Result<()>> {
+                let n = self.0.len().min(buf.remaining()).min(10);
+                let (read, rest) = self.0.split_at(n);
+                buf.put_slice(read);
+                self.0 = rest;
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+
+        let server = nats_server::run_server("tests/configs/jetstream.conf");
+        let client = async_nats::connect(server.client_url()).await.unwrap();
+        let jetstream = async_nats::jetstream::new(client);
+        let bucket = jetstream
+            .create_object_store(async_nats::jetstream::object_store::Config {
+                bucket: "bucket".to_string(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let data = vec![7u8; 1000];
+        for (chunk_size, chunks) in [(0, 1), (300, 4)] {
+            let metadata = ObjectMetadata {
+                name: "object".to_owned(),
+                chunk_size: Some(chunk_size),
+                ..Default::default()
+            };
+            let info = bucket.put(metadata, &mut SmallReads(&data)).await.unwrap();
+            assert_eq!((info.chunks, info.size), (chunks, 1000));
+        }
+
+        let mut contents = Vec::new();
+        let mut object = bucket.get("object").await.unwrap();
+        object.read_to_end(&mut contents).await.unwrap();
+        assert_eq!(contents, data);
+    }
+
+    #[tokio::test]
     async fn add_link() {
         let server = nats_server::run_server("tests/configs/jetstream.conf");
         let client = async_nats::connect(server.client_url()).await.unwrap();

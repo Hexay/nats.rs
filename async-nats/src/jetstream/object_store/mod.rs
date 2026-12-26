@@ -312,17 +312,25 @@ impl ObjectStore {
         let mut object_chunks = 0;
         let mut object_size = 0;
 
-        let chunk_size = object_meta.chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE);
+        let chunk_size = object_meta
+            .chunk_size
+            .filter(|size| *size > 0)
+            .unwrap_or(DEFAULT_CHUNK_SIZE);
         let mut buffer = BytesMut::with_capacity(chunk_size);
         let mut sha256 = Sha256::new();
 
         loop {
-            let n = data
+            // Fill the chunk first, as a read can return much less
+            buffer.reserve(chunk_size);
+            let mut chunk = (&mut *data).take(chunk_size as u64);
+            while chunk
                 .read_buf(&mut buffer)
                 .await
-                .map_err(|err| PutError::with_source(PutErrorKind::ReadChunks, err))?;
+                .map_err(|err| PutError::with_source(PutErrorKind::ReadChunks, err))?
+                > 0
+            {}
 
-            if n == 0 {
+            if buffer.is_empty() {
                 break;
             }
 
