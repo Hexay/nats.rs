@@ -629,6 +629,64 @@ mod object_store {
     }
 
     #[tokio::test]
+    async fn reuse_names_of_deleted_objects() {
+        let server = nats_server::run_server("tests/configs/jetstream.conf");
+        let client = async_nats::connect(server.client_url()).await.unwrap();
+        let jetstream = async_nats::jetstream::new(client);
+        let bucket = jetstream
+            .create_object_store(async_nats::jetstream::object_store::Config {
+                bucket: "bucket".to_string(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        for name in ["a", "b", "c", "d"] {
+            bucket.put(name, &mut "data".as_bytes()).await.unwrap();
+        }
+        for name in ["b", "c", "d"] {
+            bucket.delete(name).await.unwrap();
+        }
+
+        let metadata = UpdateMetadata {
+            name: "b".to_owned(),
+            ..Default::default()
+        };
+        bucket.update_metadata("a", metadata).await.unwrap();
+        assert!(!bucket.info("b").await.unwrap().deleted);
+
+        let object = bucket.info("b").await.unwrap();
+        bucket.add_link("c", &object).await.unwrap();
+        bucket.add_bucket_link("d", "another").await.unwrap();
+        assert!(!bucket.info("c").await.unwrap().deleted);
+        assert!(!bucket.info("d").await.unwrap().deleted);
+    }
+
+    #[tokio::test]
+    async fn rename_to_name_with_space() {
+        let server = nats_server::run_server("tests/configs/jetstream.conf");
+        let client = async_nats::connect(server.client_url()).await.unwrap();
+        let jetstream = async_nats::jetstream::new(client);
+        let bucket = jetstream
+            .create_object_store(async_nats::jetstream::object_store::Config {
+                bucket: "bucket".to_string(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        bucket.put("a", &mut "data".as_bytes()).await.unwrap();
+
+        let metadata = UpdateMetadata {
+            name: "my file.txt".to_owned(),
+            ..Default::default()
+        };
+        bucket.update_metadata("a", metadata).await.unwrap();
+        assert_eq!(
+            bucket.info("my file.txt").await.unwrap().name,
+            "my file.txt"
+        );
+    }
+
+    #[tokio::test]
     async fn add_link() {
         let server = nats_server::run_server("tests/configs/jetstream.conf");
         let client = async_nats::connect(server.client_url()).await.unwrap();

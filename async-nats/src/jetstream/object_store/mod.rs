@@ -579,42 +579,37 @@ impl ObjectStore {
         // If does, error. Otherwise, purge old name metadata.
         if metadata.name != info.name {
             tracing::info!("new metadata name is different than then old one");
-            if !is_valid_object_name(&metadata.name) {
+            if !is_valid_object_name(&encode_object_name(&metadata.name)) {
                 return Err(UpdateMetadataError::new(
                     UpdateMetadataErrorKind::InvalidName,
                 ));
             }
             match self.info(&metadata.name).await {
-                Ok(_) => {
+                Ok(existing) if !existing.deleted => {
                     return Err(UpdateMetadataError::new(
                         UpdateMetadataErrorKind::NameAlreadyInUse,
                     ))
                 }
-                Err(err) => match err.kind() {
-                    InfoErrorKind::NotFound => {
-                        tracing::info!("purging old metadata: {}", info.name);
-                        self.stream
-                            .purge()
-                            .filter(format!(
-                                "$O.{}.M.{}",
-                                self.name,
-                                encode_object_name(&info.name)
-                            ))
-                            .await
-                            .map_err(|err| {
-                                UpdateMetadataError::with_source(
-                                    UpdateMetadataErrorKind::Purge,
-                                    err,
-                                )
-                            })?;
-                    }
-                    _ => {
-                        return Err(UpdateMetadataError::with_source(
-                            UpdateMetadataErrorKind::Other,
-                            err,
+                Err(err) if err.kind() != InfoErrorKind::NotFound => {
+                    return Err(UpdateMetadataError::with_source(
+                        UpdateMetadataErrorKind::Other,
+                        err,
+                    ))
+                }
+                _ => {
+                    tracing::info!("purging old metadata: {}", info.name);
+                    self.stream
+                        .purge()
+                        .filter(format!(
+                            "$O.{}.M.{}",
+                            self.name,
+                            encode_object_name(&info.name)
                         ))
-                    }
-                },
+                        .await
+                        .map_err(|err| {
+                            UpdateMetadataError::with_source(UpdateMetadataErrorKind::Purge, err)
+                        })?;
+                }
             }
         }
 
@@ -704,7 +699,7 @@ impl ObjectStore {
             }
         }
         match self.info(&name).await {
-            Ok(info) => {
+            Ok(info) if !info.deleted => {
                 if let Some(options) = info.options {
                     if options.link.is_none() {
                         return Err(AddLinkError::new(AddLinkErrorKind::AlreadyExists));
@@ -774,7 +769,7 @@ impl ObjectStore {
         }
 
         match self.info(&name).await {
-            Ok(info) => {
+            Ok(info) if !info.deleted => {
                 if let Some(options) = info.options {
                     if options.link.is_none() {
                         return Err(AddLinkError::new(AddLinkErrorKind::AlreadyExists));
